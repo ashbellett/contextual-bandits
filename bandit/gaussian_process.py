@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.gaussian_process import GaussianProcessRegressor
-from sklearn.gaussian_process.kernels import ConstantKernel, Kernel, Matern, WhiteKernel
+from sklearn.gaussian_process.kernels import ConstantKernel, DotProduct, Kernel, Matern, WhiteKernel
 
 JITTER = 1e-8
 
@@ -15,8 +15,27 @@ def default_kernel() -> Kernel:
     signal = ConstantKernel(0.1, constant_value_bounds=(1e-3, 10.0)) * Matern(
         length_scale=0.2, length_scale_bounds=(1e-2, 1.0), nu=2.5
     )
-    noise = WhiteKernel(noise_level=0.1, noise_level_bounds=(1e-5, 1.0))
-    return signal + noise
+    return signal + _noise()
+
+
+def linear_kernel() -> Kernel:
+    """Bayesian linear regression on the context: the mean reward is a straight line."""
+    signal = ConstantKernel(0.1, constant_value_bounds=(1e-3, 10.0)) * DotProduct(
+        sigma_0=1.0, sigma_0_bounds=(1e-2, 1e2)
+    )
+    return signal + _noise()
+
+
+def constant_kernel() -> Kernel:
+    """The mean reward is the same at every context, so the context is ignored."""
+    return ConstantKernel(0.1, constant_value_bounds=(1e-3, 10.0)) + _noise()
+
+
+def _noise() -> Kernel:
+    return WhiteKernel(noise_level=0.1, noise_level_bounds=(1e-5, 1.0))
+
+
+KERNELS = {"matern": default_kernel, "linear": linear_kernel, "constant": constant_kernel}
 
 
 class GaussianProcessModel:

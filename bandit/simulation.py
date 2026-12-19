@@ -1,4 +1,4 @@
-"""Replicated simulations of GP Thompson sampling and their summary statistics."""
+"""Replicated simulations of a bandit agent and their summary statistics."""
 
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -7,8 +7,9 @@ from functools import cached_property, partial
 import numpy as np
 from threadpoolctl import threadpool_limits
 
-from bandit.agent import GPThompsonSampling
+from bandit.agent import POLICIES
 from bandit.environment import PiecewiseStationaryEnvironment
+from bandit.gaussian_process import KERNELS
 
 
 @dataclass(frozen=True)
@@ -19,10 +20,19 @@ class ExperimentConfig:
     change_points: tuple[int, ...] = ()
     noise_std: float = 0.1
     window: int | None = None
+    kernel: str = "matern"
+    policy: str = "thompson"
+    restart_at_change_points: bool = False
     optimise_every: int = 25
     replications: int = 30
     seed: int = 1
     grid_size: int = 200
+
+    def __post_init__(self) -> None:
+        if self.kernel not in KERNELS:
+            raise ValueError(f"unknown kernel {self.kernel!r}; use one of {', '.join(KERNELS)}")
+        if self.policy not in POLICIES:
+            raise ValueError(f"unknown policy {self.policy!r}; use one of {', '.join(POLICIES)}")
 
     @property
     def environment(self) -> PiecewiseStationaryEnvironment:
@@ -55,7 +65,14 @@ def run_replication(config: ExperimentConfig, seed: np.random.SeedSequence) -> R
     """Play one episode; regret at round t is max_a μ_a(x_t) - μ_{a_t}(x_t)."""
     rng = np.random.default_rng(seed)
     environment = config.environment
-    agent = GPThompsonSampling(config.n_arms, rng, window=config.window, optimise_every=config.optimise_every)
+    agent = POLICIES[config.policy](
+        config.n_arms,
+        rng,
+        window=config.window,
+        optimise_every=config.optimise_every,
+        restarts=config.change_points if config.restart_at_change_points else (),
+        kernel=KERNELS[config.kernel],
+    )
     regret = np.empty(config.horizon)
     for t in range(config.horizon):
         context = environment.sample_context(rng)
