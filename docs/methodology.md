@@ -10,6 +10,7 @@ measured and the assumptions behind each choice. The code mirrors the sections b
 | [Reward model](#3-reward-model-one-gaussian-process-per-arm) | `bandit/gaussian_process.py` |
 | [Thompson sampling](#4-thompson-sampling) and [sliding window](#5-non-stationarity-sliding-window) | `bandit/agent.py` |
 | [Experiments](#6-experiments) | `run.py`, `bandit/simulation.py`, `bandit/report.py` |
+| [Comparisons](#7-comparisons) | `compare.py`, `bandit/comparison.py`, `bandit/export.py`, `bandit/figures.py` |
 
 ## 1. Environment
 
@@ -233,7 +234,80 @@ stationary level, which is the price of the 200-round window.
 Because Thompson sampling pulls an arm mainly where it looks best, each GP is accurate where its arm is
 competitive and stays uncertain elsewhere. That is the intended behaviour, not a modelling failure.
 
-## 7. Limitations and extensions
+## 7. Comparisons
+
+`python compare.py` runs the two experiments above again with one thing changed at a time, to show what
+each part of the agent contributes. Every run has 30 replications and the settings of §6 unless stated.
+Results are in `docs/results.json` and the figures drawn from them in `docs/figures`.
+
+**Reward model.** The agent's kernel is replaced, and everything else is kept, including maximum-likelihood
+hyperparameters and Thompson sampling:
+
+* a *linear* kernel, $k(x, x') = s^2(\sigma_0^2 + x x')$, which is Bayesian linear regression of the reward on
+  the context and so Thompson sampling with linear payoffs (Agrawal & Goyal, 2013) with a learned noise level;
+* a *constant* kernel, $k(x, x') = s^2$, under which an arm's mean reward is the same at every context. The
+  agent then ignores the context, as in an ordinary multi-armed bandit.
+
+**Decision rule.** The Thompson draw is replaced with the upper confidence bound
+$a_t = \arg\max_a \mu_{a,t}(x_t) + \beta\,\sigma_{a,t}(x_t)$ with $\beta = 2$, on the same posteriors. This
+is CGP-UCB (Krause & Ong, 2011) with a fixed $\beta$; its regret analysis lets $\beta$ grow slowly with $t$
+(Srinivas et al., 2010).
+
+**Forgetting.** In the piecewise-stationary environment the window is removed (`window=None`), set to each of
+$W \in \{25, 50, 100, 200, 400, 800\}$ rounds, or replaced with a restart: the agent is told the change points
+and discards all its data at each one. No real agent has that information. It is a reference for how much of
+the windowed agent's regret comes from not knowing when the curves change. The same window sizes are run in
+the stationary environment, where forgetting can only hurt.
+
+Two expected values are computed exactly on the context grid for reference: the regret of the uniform random
+policy (§2) and of the best policy that ignores the context, which always pulls
+$\arg\max_a \mathbb{E}_x[\mu_a(x)]$.
+
+Cumulative regret $R_T$, mean ± 95% CI over 30 replications (seed 1):
+
+| | Stationary, $T = 1000$ | Piecewise-stationary, $T = 3000$, $W = 200$ |
+|---|---|---|
+| GP Thompson sampling | 13.7 ± 2.2 | 105.5 ± 2.7 |
+| GP-UCB, $\beta = 2$ | 9.9 ± 0.8 | 102.9 ± 2.4 |
+| Linear reward model | 225.9 ± 7.8 | 842.5 ± 18.5 |
+| Context-free reward model | 260.1 ± 3.2 | 893.8 ± 7.1 |
+| Best context-free policy, expected | 250 | 849 |
+| Uniform random policy, expected | 283 | 933 |
+
+| Piecewise-stationary, GP Thompson sampling | $R_T$ |
+|---|---|
+| Told the change points, no window | 35.5 ± 2.7 |
+| Window of 200 rounds | 105.5 ± 2.7 |
+| No window | 395.2 ± 19.8 |
+
+| Window $W$ | 25 | 50 | 100 | 200 | 400 | 800 | none |
+|---|---|---|---|---|---|---|---|
+| Piecewise-stationary | 335.6 ± 4.9 | 203.2 ± 3.8 | 132.5 ± 2.6 | 105.5 ± 2.7 | 110.3 ± 3.2 | 151.9 ± 4.3 | 395.2 ± 19.8 |
+| Stationary | 107.3 ± 2.5 | 65.2 ± 1.7 | 40.0 ± 1.4 | 25.8 ± 1.2 | 19.0 ± 2.0 | 15.6 ± 2.2 | 13.7 ± 2.2 |
+
+What these show:
+
+* The reward model matters most. A linear or context-free model cannot represent curves whose best arm
+  changes five times across the context interval. The linear model's regret is 80% of the uniform random
+  policy's in the stationary environment and 90% in the piecewise-stationary one, and the context-free
+  model's is 92% and 96%.
+* The decision rule matters little here. GP-UCB has lower regret than Thompson sampling in the stationary
+  environment (difference 3.8 ± 2.4) and the two are indistinguishable with a window (2.6 ± 3.6). This is
+  one environment and one value of $\beta$, so it says nothing general about the two rules.
+* Without a window the agent's regret is 3.7 times the windowed agent's, and in the 200 rounds after the
+  second change it does worse than the uniform random policy (0.41 against 0.33 per round), because its
+  posterior is confident about curves that no longer exist.
+* Not knowing the change points costs the windowed agent about two thirds of its regret (105.5 against 35.5).
+* Regret is U-shaped in $W$, with its minimum at $W = 200$ among the sizes tried and $W = 400$ close behind
+  (difference 4.8 ± 4.2). A short window pays in every round: between changes $W = 50$ loses 0.06 per round
+  against 0.006 for $W = 800$. A long window pays after each change: 0.23 per round over the next 200 rounds
+  for $W = 800$ against 0.10 for $W = 50$. The SW-UCB order $\sqrt{T \log T / \Upsilon_T}$ is 110 for these
+  settings, within a factor of two to four of the best sizes found.
+
+The first regime of every piecewise-stationary run is identical to the stationary run with the same window,
+replication by replication, because they share seeds and nothing differs before round 1000.
+
+## 8. Limitations and extensions
 
 * **One-dimensional contexts.** The GP code works with vectors, but the reward curves and figures assume
   $x \in [0, 1]$. Moving to $\mathbb{R}^d$ would need a $d$-dimensional reward curve (for example $g$ applied
@@ -258,7 +332,7 @@ The first version of this simulation had the following problems, all fixed in th
 | 4 | Regret subtracted the noisy observed reward. | Regret could be negative and was noisier, with the same expectation. | Pseudo-regret on mean rewards (§2). |
 | 5 | At a change point the arms were replaced with shifted copies, and the shifted copies were carried into the next replication, whose `reset()` cleared data but not the shift. | Replications 2–30 of the dynamic experiment spent rounds 0–999 in the *final* regime, so the first regime appeared only once. | The environment is an immutable object; regimes are a function of $t$. |
 | 6 | The window kept each arm's last $W$ pulls. | Rarely pulled arms kept stale data after a change and might never be re-explored. | Window measured in rounds (§5). |
-| 7 | Contexts were reshaped with `reshape(-1, 1)`, which turns a $d$-vector into $d$ separate one-dimensional points. | `dimension > 1` silently produced wrong results. | Contexts are explicitly one-dimensional (§7). |
+| 7 | Contexts were reshaped with `reshape(-1, 1)`, which turns a $d$-vector into $d$ separate one-dimensional points. | `dimension > 1` silently produced wrong results. | Contexts are explicitly one-dimensional (§8). |
 | 8 | `reward_variance` was passed as the normal distribution's `scale`. | The parameter was a standard deviation named as a variance. | Renamed `noise_std`. |
 | 9 | Global `np.random.seed`; replications ran sequentially and shared one random stream. | Results depended on execution order; slow. | Per-replication `SeedSequence` streams; parallel processes. |
 
